@@ -216,3 +216,18 @@ func TestYamlDecoderInitResetsAnchors(t *testing.T) {
 		t.Fatalf("expected unknown anchor in a fresh stream, got %v", err)
 	}
 }
+
+func TestYamlDecoderInlineDocumentMarker(t *testing.T) {
+	decoder := NewYamlDecoder(ConfiguredYamlPreferences)
+	if err := decoder.Init(strings.NewReader("--- --- 123\n--- 456\n")); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct{ tag, value string }{{"!!str", "--- 123"}, {"!!int", "456"}} {
+		node, err := decoder.Decode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		test.AssertResult(t, want.tag, node.Tag)
+		test.AssertResult(t, want.value, node.Value)
+	}
+}
