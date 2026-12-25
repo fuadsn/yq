@@ -15,8 +15,9 @@ import (
 var (
 	commentLineRe       = regexp.MustCompile(`^\s*#`)
 	yamlDirectiveLineRe = regexp.MustCompile(`^\s*%YAML`)
-	separatorLineRe     = regexp.MustCompile(`^\s*---\s*$`)
 	separatorPrefixRe   = regexp.MustCompile(`^\s*---\s+`)
+	// go-yaml recognises NEL, LS and PS as line breaks as well as CR and LF.
+	documentStartRe = regexp.MustCompile("^---(?:[ \t\r\n\u0085\u2028\u2029]|$)")
 )
 
 type yamlDecoder struct {
@@ -66,8 +67,7 @@ func (dec *yamlDecoder) processReadStream(reader *bufio.Reader) (io.Reader, stri
 
 		trimmed := strings.TrimSpace(line)
 
-		// Document separator: exact line '---' or a '--- ' prefix followed by content
-		if separatorLineRe.MatchString(trimmed) {
+		if trimmed == "---" {
 			dec.leadingLines++
 			sb.WriteString("$yqDocSeparator$")
 			sb.WriteString(newline)
@@ -78,9 +78,7 @@ func (dec *yamlDecoder) processReadStream(reader *bufio.Reader) (io.Reader, stri
 		}
 
 		// Handle lines that start with '--- ' followed by more content (e.g. '--- cat')
-		if separatorPrefixRe.MatchString(line) {
-			match := separatorPrefixRe.FindString(line)
-			remainder := line[len(match):]
+		if prefix := separatorPrefixRe.FindString(line); prefix != "" {
 			// normalise separator newline: if original had none, default to LF
 			sepNewline := newline
 			if sepNewline == "" {
@@ -88,12 +86,13 @@ func (dec *yamlDecoder) processReadStream(reader *bufio.Reader) (io.Reader, stri
 			}
 			sb.WriteString("$yqDocSeparator$")
 			sb.WriteString(sepNewline)
-			// push the remainder back onto the reader and continue processing
-			reader = bufio.NewReader(io.MultiReader(strings.NewReader(remainder+newline), reader))
-			if errors.Is(err, io.EOF) && remainder == "" {
-				return reader, sb.String(), nil
+			remainder := line[len(prefix):]
+			if documentStartRe.MatchString(remainder) {
+				// Keep the real marker at column one so the parser reads the inline marker as scalar content.
+				line = line[strings.IndexByte(prefix, '-'):]
+			} else {
+				line = remainder
 			}
-			continue
 		}
 
 		// Comments, YAML directives, and blank lines are leading content
